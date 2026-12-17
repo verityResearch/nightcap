@@ -1,0 +1,47 @@
+#
+# SCOPE, deliberately narrow. The memory record lives on the `_session` orphan branch, not here, so
+# this workflow CANNOT check index health, provenance or short-term staleness: doing so would mean
+# pulling private memory and LFS transcripts onto a hosted runner. Those checks run locally instead —
+# the pre-commit provenance guard and the SessionStart hook. What CI adds that nothing else does is
+# proof the shared machinery still imports and passes on a clean checkout, without this machine's state.
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  suite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install the memory-system requirements
+        run: python -m pip install --disable-pip-version-check -r requirements-memory.txt
+
+      - name: Fail if a tracked script stopped compiling
+        run: python -m compileall -q scripts tests
+
+      - name: Behavioural suite
+        run: python -m unittest discover -s tests -v
+
+      # A green suite is worth little if the suite silently stopped collecting tests. Assert a floor.
+      # Counted from unittest's OWN "Ran N tests" line, not by grepping -v output for "... ok":
+      # three tests print to stdout, which interleaves and breaks that line match — it undercounted
+      # 27 as 24 on the first attempt (the floor is now 40). Use the framework's number, not a text heuristic over it.
+      - name: Assert the suite still collects its tests
+        run: |
+          count=$(python -m unittest discover -s tests 2>&1 | sed -nE 's/^Ran ([0-9]+) tests?.*/\1/p')
+          echo "unittest reports $count tests collected"
+          test -n "$count" && test "$count" -ge 40
